@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 遮阳板：考虑偏向漏光面积</title>
+    <style>
+        body { margin: 0; background: #020617; overflow: hidden; font-family: sans-serif; color: white; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; 
+            background: rgba(15, 23, 42, 0.9); padding: 20px; border-radius: 12px;
+            border: 1px solid #334155; width: 340px; z-index: 100;
+        }
+        .slider-box { margin-bottom: 12px; }
+        input { width: 100%; height: 6px; accent-color: #fbbf24; cursor: pointer; }
+        .result { font-size: 1.1em; color: #fbbf24; margin-top: 10px; border-top: 1px solid #334155; padding-top: 10px; line-height: 1.8; }
+        label { font-size: 13px; color: #94a3b8; display: flex; justify-content: space-between; }
+        span.val { color: #fff; font-weight: bold; }
+        .leakage { color: #f87171; font-size: 0.9em; } /* 红色标记漏光 */
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <h3 style="margin:0 0 15px 0">精准阴影分析</h3>
+    <div class="slider-box"><label>高度角 α <span id="valA" class="val">45</span>°</label><input type="range" id="alpha" min="5" max="85" value="45"></div>
+    <div class="slider-box"><label>方位角 β <span id="valB" class="val">0</span>°</label><input type="range" id="beta" min="-70" max="70" value="0"></div>
+    <div class="slider-box"><label>板倾角 θ <span id="valT" class="val">0</span>°</label><input type="range" id="theta" min="-60" max="60" value="0"></div>
+    <div class="slider-box"><label>板长 l <span id="valL" class="val">4.0</span> m</label><input type="range" id="lenL" min="10" max="100" value="40"></div>
+    <div class="slider-box"><label>窗高 d <span id="valD" class="val">12.0</span> m</label><input type="range" id="lenD" min="50" max="200" value="120"></div>
+    
+    <div class="result">
+        垂直高度 H: <span id="resH">0</span> m<br>
+        横向位移 X: <span id="resX">0</span> m<br>
+        <span class="leakage">侧向漏光面积: -<span id="resLeak">0</span> m²</span><br>
+        <b>最终遮挡面积 S: <span id="resS">0</span> m²</b>
+    </div>
+</div>
+
+<script type="module">
+    import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+    const W = 10; // 固定宽度
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({color: 0x1e293b}));
+    wall.receiveShadow = true;
+    scene.add(wall);
+
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(W, 1), new THREE.MeshStandardMaterial({color: 0x0ea5e9, transparent: true, opacity: 0.4}));
+    glass.position.z = 0.02;
+    glass.receiveShadow = true;
+    scene.add(glass);
+
+    let awning;
+    function updateAwning(l) {
+        if(awning) scene.remove(awning);
+        const geo = new THREE.PlaneGeometry(W, l);
+        geo.translate(0, -l/2, 0); 
+        awning = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: 0xf1f5f9, side: THREE.DoubleSide}));
+        awning.castShadow = true;
+        scene.add(awning);
+    }
+
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    sunLight.castShadow = true;
+    sunLight.shadow.camera.left = -25; sunLight.shadow.camera.right = 25;
+    sunLight.shadow.camera.top = 25; sunLight.shadow.camera.bottom = -25;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+
+    camera.position.set(0, 0, 35);
+
+    function calculate() {
+        const alpha = parseFloat(document.getElementById('alpha').value);
+        const beta = parseFloat(document.getElementById('beta').value);
+        const theta = parseFloat(document.getElementById('theta').value);
+        const l = parseFloat(document.getElementById('lenL').value) / 10;
+        const d = parseFloat(document.getElementById('lenD').value) / 10;
+
+        const aRad = THREE.MathUtils.degToRad(alpha);
+        const bRad = THREE.MathUtils.degToRad(beta);
+        const tRad = THREE.MathUtils.degToRad(theta);
+
+        // 1. 模型更新
+        glass.geometry.dispose();
+        glass.geometry = new THREE.PlaneGeometry(W, d);
+        updateAwning(l);
+        awning.position.set(0, d/2, 0);
+        awning.rotation.x = Math.PI/2 + tRad;
+
+        // 2. 太阳位置 (真正的球面坐标转换)
+        const dist = 30;
+        sunLight.position.set(dist * Math.sin(bRad) * Math.cos(aRad), dist * Math.sin(aRad), dist * Math.cos(bRad) * Math.cos(aRad));
+
+        // 3. 物理面积计算
+        // 阴影总高度 H
+        const H = l * Math.sin(tRad) + (l * Math.cos(tRad) * Math.tan(aRad)) / Math.cos(bRad);
+        const Heff = Math.min(d, Math.max(0, H));
+        
+        // 横向偏移 X
+        const X = (l * Math.cos(tRad)) * Math.tan(bRad);
+        
+        // 漏光面积计算 (三角形面积 = 0.5 * base * height)
+        // 漏光三角形的高是 Heff，底边根据斜率比例为 Heff * (X/H)
+        let S_leak = 0;
+        if (H > 0.01) { // 防止除以0
+            S_leak = 0.5 * Math.abs(X / H) * Math.pow(Heff, 2);
+        }
+        
+        // 最终面积 (矩形面积 - 漏光三角形面积)
+        // 注意：如果 X 很大导致三角形底边超过了 W，计算会更复杂，这里取简化模型
+        const S_net = Math.max(0, (W * Heff) - S_leak);
+
+        // UI更新
+        document.getElementById('valA').innerText = alpha;
+        document.getElementById('valB').innerText = beta;
+        document.getElementById('valT').innerText = theta;
+        document.getElementById('valL').innerText = l.toFixed(1);
+        document.getElementById('valD').innerText = d.toFixed(1);
+        document.getElementById('resH').innerText = Heff.toFixed(2);
+        document.getElementById('resX').innerText = X.toFixed(2);
+        document.getElementById('resLeak').innerText = S_leak.toFixed(2);
+        document.getElementById('resS').innerText = S_net.toFixed(2);
+    }
+
+    document.querySelectorAll('input').forEach(i => i.addEventListener('input', calculate));
+    function animate() { requestAnimationFrame(animate); renderer.render(scene, camera); }
+    calculate(); animate();
+</script>
+</body>
+</html>

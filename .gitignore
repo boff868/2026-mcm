@@ -1,0 +1,35 @@
+# Build and Release Folders
+bin-debug/
+bin-release/
+[Oo]bj/
+[Bb]in/
+
+# Other files and folders
+.settings/
+
+# Executables
+*.swf
+*.air
+*.ipa
+*.apk
+
+# Project files, i.e. `.project`, `.actionScriptProperties` and `.flexProperties`
+# should NOT be excluded as they contain compiler settings and other important
+# information for Eclipse / Flash Builder.
+
+# Local/editor noise
+.DS_Store
+.idea/
+
+# Incomplete cloud/download artifacts
+*.downloading
+*.baiduyun.p.downloading
+
+# Bulky local reference/generated folders
+生成图片/
+数模免费资料/
+美赛优秀论文/
+美赛赛题/
+
+# GitHub rejects individual files over 100 MB without Git LFS
+数模免费资料/代码包大全.zip

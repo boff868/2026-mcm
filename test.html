@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 遮阳参数化模拟器</title>
+    <style>
+        body { margin: 0; background: #020617; overflow: hidden; font-family: sans-serif; color: white; }
+        #ui {
+            position: absolute; top: 20px; left: 20px; 
+            background: rgba(15, 23, 42, 0.9); padding: 20px; border-radius: 12px;
+            border: 1px solid #334155; width: 340px; z-index: 100; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+        .slider-box { margin-bottom: 12px; }
+        input { width: 100%; height: 6px; accent-color: #fbbf24; cursor: pointer; }
+        .result { font-size: 1.1em; color: #fbbf24; margin-top: 10px; border-top: 1px solid #334155; padding-top: 10px; line-height: 1.8; }
+        label { font-size: 13px; color: #94a3b8; display: flex; justify-content: space-between; margin-bottom: 4px; }
+        span.val { color: #fff; font-weight: bold; }
+        h3 { margin: 0 0 15px 0; color: #f8fafc; font-size: 18px; border-bottom: 1px solid #334155; padding-bottom: 8px; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <h3>物理参数设置</h3>
+    
+    <div class="slider-box">
+        <label>太阳高度角 α (Alt) <span id="valA" class="val">45</span>°</label>
+        <input type="range" id="alpha" min="5" max="85" value="45">
+    </div>
+    <div class="slider-box">
+        <label>太阳方位角 β (Azi) <span id="valB" class="val">0</span>°</label>
+        <input type="range" id="beta" min="-70" max="70" value="0">
+    </div>
+
+    <div class="slider-box">
+        <label>遮阳板倾角 θ (Tilt) <span id="valT" class="val">0</span>°</label>
+        <input type="range" id="theta" min="-60" max="60" value="0">
+    </div>
+    <div class="slider-box">
+        <label>遮阳板长度 (l) <span id="valL" class="val">4.0</span> m</label>
+        <input type="range" id="lenL" min="10" max="100" value="40">
+    </div>
+    <div class="slider-box">
+        <label>玻璃板高度 (d) <span id="valD" class="val">12.0</span> m</label>
+        <input type="range" id="lenD" min="50" max="200" value="120">
+    </div>
+
+    <div class="result">
+        理论阴影垂直高度 H: <span id="resH">0</span> m<br>
+        有效遮挡面积 S: <span id="resS">0</span> m²<br>
+        遮挡率: <span id="resP">0</span>%
+    </div>
+</div>
+
+<script type="module">
+    import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+    // 基础固定宽度 W = 8m
+    const W = 8;
+    
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // 1. 墙面
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), new THREE.MeshStandardMaterial({color: 0x1e293b}));
+    wall.receiveShadow = true;
+    scene.add(wall);
+
+    // 2. 玻璃 (动态生成)
+    let glass = new THREE.Mesh(new THREE.PlaneGeometry(W, 1), new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9, transparent: true, opacity: 0.4, roughness: 0.1, metalness: 0.5
+    }));
+    glass.position.z = 0.02;
+    glass.receiveShadow = true;
+    scene.add(glass);
+
+    // 3. 遮阳板 (动态生成)
+    let awning;
+    function createAwning(l) {
+        if(awning) scene.remove(awning);
+        const geo = new THREE.BoxGeometry(W + 0.1, 0.2, l);
+        geo.translate(0, 0, l/2); // 锚点设在边缘
+        awning = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: 0xf8fafc}));
+        awning.castShadow = true;
+        scene.add(awning);
+    }
+
+    // 4. 灯光
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    sunLight.castShadow = true;
+    sunLight.shadow.camera.left = -20;
+    sunLight.shadow.camera.right = 20;
+    sunLight.shadow.camera.top = 20;
+    sunLight.shadow.camera.bottom = -20;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+
+    camera.position.set(0, 0, 35);
+
+    function update() {
+        const alpha = parseFloat(document.getElementById('alpha').value);
+        const beta = parseFloat(document.getElementById('beta').value);
+        const theta = parseFloat(document.getElementById('theta').value);
+        const l = parseFloat(document.getElementById('lenL').value) / 10;
+        const d = parseFloat(document.getElementById('lenD').value) / 10;
+
+        // 更新UI文字
+        document.getElementById('valA').innerText = alpha;
+        document.getElementById('valB').innerText = beta;
+        document.getElementById('valT').innerText = theta;
+        document.getElementById('valL').innerText = l.toFixed(1);
+        document.getElementById('valD').innerText = d.toFixed(1);
+
+        // 更新玻璃模型高度
+        glass.geometry.dispose();
+        glass.geometry = new THREE.PlaneGeometry(W, d);
+        glass.position.y = 0; // 居中展示
+
+        // 更新遮阳板
+        createAwning(l);
+        awning.position.set(0, d/2, 0); // 始终在玻璃顶部
+        awning.rotation.x = THREE.MathUtils.degToRad(theta);
+
+        // 更新太阳角度 (平行光方向)
+        const aRad = THREE.MathUtils.degToRad(alpha);
+        const bRad = THREE.MathUtils.degToRad(beta);
+        const dist = 30;
+        const vx = dist * Math.tan(bRad);
+        const vy = dist * Math.tan(aRad);
+        const vz = dist;
+        sunLight.position.set(vx, vy, vz);
+
+        // --- 核心数学计算 ---
+        // 阴影高度 H 公式: l*sin(theta) + l*cos(theta) * tan(alpha) / cos(beta)
+        const tRad = THREE.MathUtils.degToRad(theta);
+        const H_calc = l * Math.sin(tRad) + (l * Math.cos(tRad) * Math.tan(aRad)) / Math.cos(bRad);
+        
+        // 限制在玻璃范围内
+        const H_final = Math.min(d, Math.max(0, H_calc));
+        const S = W * H_final;
+
+        document.getElementById('resH').innerText = H_final.toFixed(2);
+        document.getElementById('resS').innerText = S.toFixed(2);
+        document.getElementById('resP').innerText = ((H_final / d) * 100).toFixed(1);
+    }
+
+    // 绑定事件
+    document.querySelectorAll('input').forEach(i => i.addEventListener('input', update));
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+        requestAnimationFrame(animate);
+        renderer.render(scene, camera);
+    }
+
+    update();
+    animate();
+</script>
+</body>
+</html>
